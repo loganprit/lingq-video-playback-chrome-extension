@@ -11,3 +11,7 @@ Obtain an independent code-review agent's explicit approval of the exact final c
 - For GitHub issue work, read `docs/agents/issue-tracker.md`.
 - When triaging issues, use the label mapping in `docs/agents/triage-labels.md`.
 - When domain terminology or architectural decisions matter, read `docs/agents/domain.md` and the relevant domain documents it identifies.
+
+## Keep going
+
+Before you stop, ask yourself: "Is there a next step the user would want me to take?" If so, keep going until the requested work is complete. Stay within the user's authorized scope and pause when required approval or missing information blocks the next step.
