@@ -6,11 +6,19 @@ For ticket implementation, continue through review, branch push, PR merge into `
 
 Obtain an independent code-review agent's explicit approval of the exact final commit before completing ticket implementation. Repeat review after any later change.
 
+## Verification
+
+`npm test` (which includes `tests/repo-contract.test.js`, the manifest and design rules) and `npm run check` don't cover LingQ's live DOM, which has no public API and changes without notice. Prove user-visible changes on the real LingQ reader in Logan's logged-in Aside Browser (see the README's install section): normal, narrow, and short desktop windows, light and dark.
+
+## Scope
+
+The extension improves LingQ's own Sentence View on YouTube lessons and stays visually subordinate to it: it never replaces or restyles LingQ's sentence, vocabulary, translation, or YouTube controls. Mobile browsers, non-YouTube lessons, publication, telemetry, accounts, and remote configuration are out of scope. GitHub issue #7 is the original product spec.
+
 ## Task-specific references
 
 - For GitHub issue work, read `docs/agents/issue-tracker.md`.
 - When triaging issues, use the label mapping in `docs/agents/triage-labels.md`.
-- When domain terminology or architectural decisions matter, read `docs/agents/domain.md` and the relevant domain documents it identifies.
+- When domain terminology matters, read `CONTEXT.md`, the glossary (`docs/agents/domain.md` says how to use it).
 
 ## Keep going
 
