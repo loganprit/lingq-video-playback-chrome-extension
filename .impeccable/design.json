@@ -92,12 +92,12 @@
     "rules": [
       {
         "name": "The One Accent Rule",
-        "body": "Playback Violet marks the selected Playback Mode in the menu only.",
+        "body": "Playback Violet marks only the selected choice in the Playback Mode menu and the settings panel. Footer items stay neutral, and Timing Offset's value never uses violet.",
         "section": "colors"
       },
       {
         "name": "The Flat-by-Default Rule",
-        "body": "In-flow controls stay flat. Only temporary overlapping surfaces, the Playback Mode menu and a visible status, are elevated.",
+        "body": "In-flow controls stay flat. Only surfaces that overlap other content (the Playback Mode menu, the settings panel, a visible status, a compact hover caption) are elevated, with a soft shadow and a 1px hairline ring.",
         "section": "elevation"
       }
     ],
@@ -106,7 +106,7 @@
       "Keep interactive targets at least 44px."
     ],
     "donts": [
-      "Do not restyle or obscure LingQ-owned UI.",
+      "Do not restyle or obscure LingQ-owned UI, except that Sentence Visibility hides the real sentence in place and Focus Mode lays out LingQ's reader while on and restores it exactly on exit.",
       "Do not add decorative shadows, gradients, fonts, or accents."
     ]
   }

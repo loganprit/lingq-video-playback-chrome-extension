@@ -12,7 +12,7 @@ Obtain an independent code-review agent's explicit approval of the exact final c
 
 ## Scope
 
-The extension improves LingQ's own Sentence View on YouTube lessons and stays visually subordinate to it: it never replaces or restyles LingQ's sentence, vocabulary, translation, or YouTube controls. Mobile browsers, non-YouTube lessons, publication, telemetry, accounts, and remote configuration are out of scope. GitHub issue #7 is the original product spec.
+The extension improves LingQ's own Sentence View on YouTube lessons and stays visually subordinate to it: it never replaces or restyles LingQ's sentence, vocabulary, translation, or YouTube controls, with two exceptions: Sentence Visibility hides the real sentence in place, and Focus Mode lays out LingQ's own reader while it's on and restores it exactly on exit. Mobile browsers, non-YouTube lessons, publication, telemetry, accounts, and remote configuration are out of scope. GitHub issue #7 is the original product spec; `PRODUCT.md` and `DESIGN.md` hold the product principles and the design rules behind `src/styles.css`, and Impeccable reads both.
 
 ## Task-specific references
 
