@@ -108,11 +108,24 @@ test("the One Accent check catches each bypass", () => {
     "the accent on a :not(selected) state": `${styles}\n.lspc-menu-item:not([aria-checked="true"]) { color: var(--lspc-accent); }`,
     "a shown check outside the selected state": `${styles}\n.lspc-check.force-show { visibility: visible; }`,
     "a shown check under :not(selected)": `${styles}\n.lspc-menu-item:not([aria-checked="true"]) .lspc-check { visibility: visible; }`,
+    "a shown check on an :is() hover branch": `${styles}\n.lspc-menu-item:is([aria-checked="true"], :hover) .lspc-check { visibility: visible; }`,
+    "a shown check on a :where() hover branch": `${styles}\n.lspc-menu-item:where(:hover, [aria-checked="true"]) .lspc-check { visibility: visible; }`,
+    "a shown check on a nested :is() branch": `${styles}\n.lspc-menu-item:is(:is([aria-checked="true"], :focus-visible)) .lspc-check { visibility: visible; }`,
+    "a shown check on a :has() list branch": `${styles}\n.lspc-choice:has(.lspc-choice-input:checked, :hover) .lspc-check { visibility: visible; }`,
+    "the accent on an :is() hover branch": `${styles}\n.lspc-menu-item:is([aria-checked="true"], :hover) { color: var(--lspc-accent); }`,
     "violet in a footer item": stylesWith("  min-width: 64px;\n", "  min-width: 64px;\n  color: #5c5ce0;\n"),
   };
   for (const [name, css] of Object.entries(broken)) {
     breaks(() => rules.checkOneAccent(css), name);
   }
+  const selectedOnly = `${styles}\n.lspc-popover :is(.lspc-menu-item[aria-checked="true"], .lspc-choice:has(:checked)) .lspc-check { visibility: visible; }`;
+  assert.doesNotThrow(() => rules.checkOneAccent(selectedOnly));
+});
+
+test("selector branches expand :is(), :where(), and :has() lists", () => {
+  assert.deepEqual(rules.branches(".a:is(.b, :where(.c, .d)) .e"), [".a:is(.b) .e", ".a:is(:where(.c)) .e", ".a:is(:where(.d)) .e"]);
+  assert.deepEqual(rules.branches(".a:has(> .b, .c)"), [".a:has(> .b)", ".a:has(.c)"]);
+  assert.deepEqual(rules.branches(".a:not(.b, .c)"), [".a:not(.b, .c)"]);
 });
 
 // Design, theme: LingQ keeps is-light-theme set in its dark theme, so dark
@@ -141,24 +154,60 @@ test("the target check reads every matching rule", () => {
   breaks(() => rules.checkTargets(`${styles}\n@container (width < 37rem) { .lspc-item { min-width: 30px; } }`));
   breaks(() => rules.checkTargets(`${styles}\n.lspc-choices .lspc-menu-item { min-height: 2rem; }`));
   breaks(() => rules.checkTargets(`${styles}\n.lspc-focus-bar .lspc-focus-exit { min-height: auto; }`));
+  breaks(() => rules.checkTargets(`${styles}\n.lspc-item { block-size: 24px; }`));
+  breaks(() => rules.checkTargets(`${styles}\n.lspc-menu-item { min-block-size: 24px; }`));
+  breaks(() => rules.checkTargets(`${styles}\n.lspc-focus-exit { inline-size: 24px; }`));
+  breaks(() => rules.checkTargets(`${styles}\n.lspc-item { max-inline-size: 30px; }`));
+  breaks(() => rules.checkTargets(`${styles}\n:is(.lspc-item, .lspc-x) { min-block-size: 1rem; }`));
   breaks(() => rules.checkTargets(stylesWith("    animation: none;\n", "")));
 });
 
-// The page shortcuts are listed in three places: core, the menu, and the README.
+test("the reduced-motion check follows the cascade", () => {
+  const motion = (css) => () => rules.checkTargets(`${styles}\n${css}`);
+  breaks(motion(".lspc-popover { animation: lspc-pop 120ms ease-out; }"), "a later rule restores the animation");
+  breaks(motion(".lspc-popover { animation-name: lspc-pop; }"), "a later longhand restores it");
+  breaks(motion("#lesson-reader .lspc-popover { animation: lspc-pop 1s; }"), "a more specific rule beats it");
+  breaks(motion(".lspc-popover { animation: lspc-pop 1s !important; }"), "an !important rule beats it");
+  breaks(motion("@media (prefers-reduced-motion: reduce) { .lspc-popover { animation: lspc-pop 1s; } }"));
+  breaks(motion(".lspc-popover { transition: opacity 200ms; }"), "a transition has no reduced-motion stop");
+  assert.doesNotThrow(motion("@media (prefers-reduced-motion: no-preference) { .lspc-popover { transition: opacity 200ms; } }"));
+  assert.doesNotThrow(motion(".lspc-x .lspc-popover { animation: none; }"));
+  assert.doesNotThrow(() =>
+    rules.checkTargets(stylesWith("  .lspc-popover {\n    animation: none;", "  #lesson-reader .lspc-popover {\n    animation: none;") +
+      "\n#lesson-reader.lspc-focus .lspc-popover { animation: lspc-pop 1s; }\n@media (prefers-reduced-motion: reduce) { #lesson-reader.lspc-focus .lspc-popover { animation: none; } }"),
+  );
+});
+
+// The page shortcuts are listed in three places: core, the menu, and the
+// README. The check compares the three with each other, not with a fixed list.
 test("the menu and README list exactly the shortcuts core handles", () => {
-  assert.deepEqual(rules.handledShortcuts(core), ["N", "P", "R", "Space"]);
+  assert.ok(rules.handledShortcuts(core).length > 0);
   rules.checkShortcuts(core, content, readme);
 });
 
-test("the shortcut check survives reformatting and catches a missing key", () => {
-  const menuFrom = '    [["Space"], "play/pause"],\n    [["P", "N"], "prev/next"],';
-  assert.ok(content.includes(menuFrom));
-  const reformatted = content.replace(menuFrom, "[ [ 'Space' ], 'play/pause' ], // the toggle\n[['P','N'],'prev/next'],");
-  assert.doesNotThrow(() => rules.checkShortcuts(core, reformatted, readme));
-  breaks(() => rules.checkShortcuts(core, content.replace('["P", "N"]', '["P"]'), readme));
-  const extraKey = { claimShortcut: (event) => (event.key === "/" ? "search" : core.claimShortcut(event, true, {})) };
-  breaks(() => rules.checkShortcuts(extraKey, content, readme));
-  breaks(() => rules.checkShortcuts(core, content, readme.replace("| `R` |", "| R |")));
+// Standalone fixtures, so the check's own tests don't depend on how the real
+// files are written.
+const fakeCore = (keys) => ({
+  claimShortcut: (event) => {
+    const key = event.code === "Space" ? "Space" : event.key.toUpperCase();
+    return !event.shiftKey && keys.includes(key) ? "action" : null;
+  },
+});
+const fakeMenu = (literal) => `const x = 1;\nconst SHORTCUTS = ${literal};\nfunction later() {}\n`;
+const fakeReadme = (keys) =>
+  `# App\n\n## Keyboard shortcuts\n\n| Key | Action |\n| --- | --- |\n${keys.map((key) => `| \`${key}\` | Do it |`).join("\n")}\n\nProse.\n\n## Next\n\n| \`Q\` | not a shortcut |\n`;
+
+test("the shortcut check compares the three lists, in any formatting", () => {
+  const keys = ["Space", "P", "J", "N"];
+  const menu = fakeMenu('[\n  [["Space"], "play/pause"],\n  [["P", "J", "N"], "prev/next"],\n]');
+  rules.checkShortcuts(fakeCore(keys), menu, fakeReadme(keys));
+  const reformatted = fakeMenu("[ [ [ 'Space' ], 'play/pause' ], // the toggle\n[['P','J', `N`],'prev/next'], ]");
+  assert.doesNotThrow(() => rules.checkShortcuts(fakeCore(keys), reformatted, fakeReadme(keys)));
+  breaks(() => rules.checkShortcuts(fakeCore(keys), fakeMenu('[[["Space"], "x"], [["P", "N"], "y"]]'), fakeReadme(keys)), "menu misses a key");
+  breaks(() => rules.checkShortcuts(fakeCore([...keys, "/"]), menu, fakeReadme(keys)), "core takes an extra key");
+  breaks(() => rules.checkShortcuts(fakeCore(keys), menu, fakeReadme(["Space", "P", "N"])), "README misses a key");
+  breaks(() => rules.checkShortcuts(fakeCore(keys), menu, fakeReadme(keys).replace("| `J` |", "| J |")), "README key not in code");
+  breaks(() => rules.checkShortcuts(fakeCore([]), fakeMenu("[]"), fakeReadme([])), "no shortcuts at all");
 });
 
 // CONTEXT.md's avoided synonyms stay out of the UI text and the README.
@@ -169,6 +218,11 @@ test("UI text and the README avoid the glossary's rejected terms", () => {
 test("the rejected-terms check reads all UI text and skips comments and DOM names", () => {
   const ui = (source) => () => rules.checkRejectedTerms({ "x.js": source }, styles, readme);
   breaks(ui('label.textContent = "Autoplay";'));
+  breaks(ui('label.textContent = "autoplay";'));
+  breaks(ui('button.setAttribute("aria-label", "fullscreen");'));
+  breaks(ui('const modes = [{ name: "autoplay" }];'));
+  breaks(ui('el.dataset.mode = "x"; label.innerText = "fullscreen";'));
+  breaks(ui('show("autoplay");'));
   breaks(ui("label.textContent = `Next\n  in fullscreen`;"));
   breaks(ui("label.textContent = `${count} s, then the Pause button`;"));
   breaks(() =>
@@ -177,6 +231,27 @@ test("the rejected-terms check reads all UI text and skips comments and DOM name
   breaks(() => rules.checkRejectedTerms({}, styles, `${readme}\nUse intensive listening.`));
   assert.doesNotThrow(ui("// Don't call it autoplay\n/* or fullscreen */ const a = 1 / 2; const b = /autoplay/.test(x);"));
   assert.doesNotThrow(ui('iframe.setAttribute("allow", "autoplay; fullscreen"); el.requestFullscreen(); x.autoplay = "autoplay";'));
+  assert.doesNotThrow(
+    ui(
+      'iframe.allow = "autoplay; fullscreen"; el.dataset.mode = "autoplay"; el.classList.toggle("fullscreen", on);' +
+        ' document.addEventListener("fullscreenchange", f); if (event.type !== "fullscreenchange") return;' +
+        ' html = `<iframe allow="autoplay; fullscreen"></iframe>`;',
+    ),
+  );
+});
+
+// Claude Code reads CLAUDE.md, which must import AGENTS.md.
+test("CLAUDE.md exists and imports AGENTS.md", () => {
+  rules.checkClaudeImport(exists("CLAUDE.md") ? read("CLAUDE.md") : null);
+});
+
+test("the CLAUDE.md check catches a missing, empty, or code-only import", () => {
+  breaks(() => rules.checkClaudeImport(null));
+  breaks(() => rules.checkClaudeImport(""));
+  breaks(() => rules.checkClaudeImport("See `@AGENTS.md`.\n"));
+  breaks(() => rules.checkClaudeImport("```\n@AGENTS.md\n```\n"));
+  breaks(() => rules.checkClaudeImport("@AGENTS.md.bak\n"));
+  assert.doesNotThrow(() => rules.checkClaudeImport("# Notes\n\n@AGENTS.md\n"));
 });
 
 // Every relative link in the docs, every repo path AGENTS.md and docs/agents

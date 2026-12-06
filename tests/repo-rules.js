@@ -71,6 +71,7 @@ function cssRules(source) {
       if (!open.prelude.startsWith("@") && !within.some((p) => /^@(-\w+-)?keyframes/i.test(p))) {
         const body = css.slice(open.bodyStart, i);
         rules.push({
+          index: rules.length,
           selectors: splitTop(open.prelude, ",").map((s) => s.trim()).filter(Boolean),
           declarations: declarations(body),
           within,
@@ -136,6 +137,48 @@ function withoutNot(selector) {
   return out;
 }
 
+// The selector's branches: each :is(), :where(), :matches(), or :has() with a
+// selector list becomes one selector per alternative, so `.a:is(.b, .c)` is
+// `.a:is(.b)` and `.a:is(.c)`.
+function branches(selector) {
+  const opener = /:(is|where|matches|-webkit-any|has)\(/gi;
+  for (const match of selector.matchAll(opener)) {
+    const open = match.index + match[0].length;
+    let depth = 1;
+    let close = open;
+    for (; close < selector.length && depth > 0; close += 1) {
+      if (selector[close] === "(") depth += 1;
+      else if (selector[close] === ")") depth -= 1;
+    }
+    close -= 1;
+    const alternatives = splitTop(selector.slice(open, close), ",").map((s) => s.trim());
+    if (alternatives.length < 2) continue;
+    return alternatives.flatMap((alternative) =>
+      branches(`${selector.slice(0, open)}${alternative}${selector.slice(close)}`),
+    );
+  }
+  return [selector];
+}
+
+// Specificity of one branch as [ids, classes, types]. :where() counts nothing;
+// :is(), :not(), and :has() count their (single, after branches()) argument.
+function specificity(branch) {
+  let text = branch.replace(/:where\((?:[^()]|\([^()]*\))*\)/gi, "");
+  text = text.replace(/:(?:is|not|has|matches|-webkit-any)\(/gi, " ").replace(/\)/g, " ");
+  text = text.replace(/"[^"]*"|'[^']*'/g, "");
+  const ids = (text.match(/#[\w-]+/g) ?? []).length;
+  const pseudoElements = (text.match(/::[\w-]+/g) ?? []).length;
+  text = text.replace(/::[\w-]+/g, " ");
+  const classes = (text.match(/\.[\w-]+|\[[^\]]*\]|:[\w-]+/g) ?? []).length;
+  const types = (text.replace(/\[[^\]]*\]/g, " ").match(/(?:^|[\s>+~])[a-z][\w-]*/gi) ?? []).length;
+  return [ids, classes, types + pseudoElements];
+}
+
+function compareSpecificity(a, b) {
+  for (let i = 0; i < 3; i += 1) if (a[i] !== b[i]) return a[i] - b[i];
+  return 0;
+}
+
 const hasClass = (compound, name) => new RegExp(`\\.${name}(?![\\w-])`).test(compound);
 
 // Design: inherit LingQ's type.
@@ -199,7 +242,8 @@ const SELECTED = /\[\s*aria-checked\s*=\s*(["']?)true\1\s*\]|:checked\b/i;
 
 // Design, the One Accent Rule: neutrals everywhere, Playback Violet only in
 // --lspc-accent, and --lspc-accent only on the selected choice in the
-// Playback Mode menu and the settings panel.
+// Playback Mode menu and the settings panel. Every branch of a selector that
+// applies or shows the accent must be a selected state.
 function checkOneAccent(css) {
   const rules = cssRules(css);
   for (const rule of rules) {
@@ -221,7 +265,7 @@ function checkOneAccent(css) {
   assert.ok(accentRules.length > 0, "nothing uses --lspc-accent");
   const marks = new Set();
   for (const rule of accentRules) {
-    for (const selector of rule.selectors) {
+    for (const selector of rule.selectors.flatMap(branches)) {
       if (SELECTED.test(withoutNot(selector))) continue;
       // A mark hidden at rest, such as the check, may carry the accent if
       // only a selected state shows it.
@@ -241,7 +285,7 @@ function checkOneAccent(css) {
         property === "visibility" && value.toLowerCase() !== "hidden",
     );
     if (!shows) continue;
-    for (const selector of rule.selectors) {
+    for (const selector of rule.selectors.flatMap(branches)) {
       const compound = lastCompound(selector);
       if (![...marks].some((name) => hasClass(compound, name))) continue;
       assert.match(withoutNot(selector), SELECTED, `${selector} shows Playback Violet without a selected state`);
@@ -282,6 +326,24 @@ function pixels(value) {
   return parseFloat(match[1]) * (match[2].toLowerCase() === "px" ? 1 : 16);
 }
 
+// Sizes that must stay at 44px or more, and sizes that may also be auto,
+// none, or a percentage.
+const TARGET_FLOOR = new Set(["height", "min-height", "block-size", "min-block-size"]);
+const TARGET_CAP = new Set([
+  "width", "min-width", "max-width", "max-height",
+  "inline-size", "min-inline-size", "max-inline-size", "max-block-size",
+]);
+const NO_MOTION = /^(none|initial|unset)$/i;
+const REDUCED = /prefers-reduced-motion\s*:\s*reduce/i;
+
+// Whether declaration `a` (in rule ra, selector branch sa) beats `b` in the
+// cascade: importance, then specificity, then source order.
+function beats(ra, sa, a, rb, sb, b) {
+  if (a.important !== b.important) return a.important;
+  const bySpecificity = compareSpecificity(specificity(sa), specificity(sb));
+  return bySpecificity === 0 ? ra.index > rb.index : bySpecificity > 0;
+}
+
 // Design: 44px targets on every rule for the companion's buttons, and no
 // popover motion under prefers-reduced-motion.
 function checkTargets(css) {
@@ -296,13 +358,13 @@ function checkTargets(css) {
       `.${name} doesn't set a 44px min-height`,
     );
     for (const rule of rules) {
-      for (const selector of rule.selectors) {
+      for (const selector of rule.selectors.flatMap(branches)) {
         if (selector.includes("::")) continue;
         if (!hasClass(lastCompound(selector), name)) continue;
         for (const { property, value } of rule.declarations) {
-          if (property === "min-height" || property === "height") {
+          if (TARGET_FLOOR.has(property)) {
             assert.ok(pixels(value) >= 44, `${selector} sets ${property}: ${value}`);
-          } else if (property === "min-width" || property === "width" || property === "max-height") {
+          } else if (TARGET_CAP.has(property)) {
             const px = pixels(value);
             assert.ok(px === null || px >= 44, `${selector} sets ${property}: ${value}`);
           }
@@ -310,17 +372,39 @@ function checkTargets(css) {
       }
     }
   }
-  const reduced = rules.filter((rule) =>
-    rule.within.some((prelude) => /prefers-reduced-motion\s*:\s*reduce/i.test(prelude)),
-  );
-  assert.ok(
-    reduced.some(
-      (rule) =>
-        rule.selectors.includes(".lspc-popover") &&
-        rule.declarations.some(({ property, value }) => property === "animation" && value === "none"),
-    ),
-    "popovers keep their motion under prefers-reduced-motion",
-  );
+  checkReducedMotion(rules);
+}
+
+// Under prefers-reduced-motion, a `.lspc-popover` rule sets animation: none,
+// and it wins the cascade over every animation or transition a popover gets.
+function checkReducedMotion(rules) {
+  const popover = (rule) =>
+    rule.selectors.flatMap(branches).filter((selector) => hasClass(lastCompound(selector), "lspc-popover"));
+  const reduced = rules.filter((rule) => rule.within.some((prelude) => REDUCED.test(prelude)));
+  const stops = (family) =>
+    reduced.flatMap((rule) =>
+      rule.declarations
+        .filter(({ property, value }) => property === family && NO_MOTION.test(value))
+        .flatMap((declaration) => popover(rule).map((selector) => ({ rule, selector, declaration }))),
+    );
+  assert.ok(stops("animation").length > 0, "popovers keep their motion under prefers-reduced-motion");
+
+  for (const rule of rules) {
+    if (rule.within.some((prelude) => /prefers-reduced-motion\s*:\s*no-preference/i.test(prelude))) continue;
+    for (const selector of popover(rule)) {
+      for (const declaration of rule.declarations) {
+        const family = declaration.property.match(/^(animation|transition)(-|$)/)?.[1];
+        if (!family || NO_MOTION.test(declaration.value)) continue;
+        if (/-(delay|fill-mode|direction|play-state|timing-function|composition|behavior)$/.test(declaration.property)) continue;
+        assert.ok(
+          stops(family).some((stop) =>
+            beats(stop.rule, stop.selector, stop.declaration, rule, selector, declaration),
+          ),
+          `${selector} sets ${declaration.property}: ${declaration.value}, which outlasts reduced motion`,
+        );
+      }
+    }
+  }
 }
 
 // ---------------------------------------------------------------- JS
@@ -429,16 +513,81 @@ function stripJsComments(source) {
 }
 
 // CONTEXT.md's rejected terms. A lowercase token or token list, such as an
-// iframe's "autoplay; fullscreen" allow attribute, is a DOM name, not text.
+// iframe's "autoplay; fullscreen" allow attribute, is a DOM name rather than
+// text, but only where the DOM reads it: see domContext.
 const AVOIDED = /\b(autoplay|fullscreen|intensive listening|pause on interaction|pause button)\b/i;
 const DOM_TOKENS = /^[a-z][\w-]*(\s*;\s*[a-z][\w-]*)*;?$/;
+// Calls whose string arguments name DOM things. setAttribute is handled apart,
+// because some attributes hold text.
+const DOM_CALLS = new Set([
+  "getAttribute", "hasAttribute", "removeAttribute", "toggleAttribute",
+  "addEventListener", "removeEventListener", "createElement",
+  "querySelector", "querySelectorAll", "closest", "matches",
+]);
+const CLASS_LIST_CALLS = new Set(["add", "remove", "toggle", "contains", "replace"]);
+// Properties that hold DOM names, assigned or compared with `=`, `==`, `===`.
+const DOM_PROPERTIES = new Set(["allow", "autoplay", "className", "id", "rel", "type", "sandbox"]);
+// Attributes whose value is user-visible text.
+const TEXT_ATTRIBUTES = new Set([
+  "aria-label", "aria-description", "aria-roledescription", "aria-valuetext",
+  "aria-placeholder", "title", "alt", "placeholder", "value", "label",
+]);
+
+// Whether the string at tokens[index] sits where the DOM reads it as a name:
+// an argument of a DOM call or classList method, a non-text setAttribute
+// value, or the right side of `.allow =`, `dataset.x =`, `.type ===`, and so on.
+function domContext(tokens, index) {
+  const code = (i) => (tokens[i]?.type === "code" ? tokens[i].value : null);
+  let k = index - 1;
+  let equals = 0;
+  while (code(k) === "=" || (equals > 0 && code(k) === "!")) {
+    equals += 1;
+    k -= 1;
+  }
+  if (equals > 0) {
+    if (code(k - 1) === "." && DOM_PROPERTIES.has(code(k))) return true;
+    if (code(k - 1) === "." && code(k - 2) === "dataset") return true;
+    return false;
+  }
+  let depth = 0;
+  for (let j = index - 1; j >= 0; j -= 1) {
+    const value = code(j);
+    if (value === null) continue;
+    if (value === ")" || value === "]" || value === "}") depth += 1;
+    else if (value === "[" || value === "{") {
+      if (depth === 0) return false;
+      depth -= 1;
+    } else if (value === "(") {
+      if (depth > 0) {
+        depth -= 1;
+        continue;
+      }
+      const callee = code(j - 1);
+      if (DOM_CALLS.has(callee)) return true;
+      if (CLASS_LIST_CALLS.has(callee) && code(j - 2) === "." && code(j - 3) === "classList") return true;
+      if (callee === "setAttribute") {
+        const name = tokens[j + 1];
+        if (name === tokens[index]) return true;
+        return name?.type === "string" && !TEXT_ATTRIBUTES.has(name.value.toLowerCase());
+      }
+      return false;
+    } else if (value === ";" && depth === 0) return false;
+  }
+  return false;
+}
 
 function checkRejectedTerms(scripts, css, readme) {
   for (const [file, source] of Object.entries(scripts)) {
-    for (const token of jsTokens(source)) {
-      if (token.type !== "string" || DOM_TOKENS.test(token.value.trim())) continue;
-      assert.doesNotMatch(token.value, AVOIDED, `${file}: ${JSON.stringify(token.value)}`);
-    }
+    const tokens = jsTokens(source);
+    tokens.forEach((token, index) => {
+      if (token.type !== "string") return;
+      if (DOM_TOKENS.test(token.value.trim()) && domContext(tokens, index)) return;
+      // An HTML allow attribute inside markup is a DOM token list too.
+      const text = token.value.replace(/\ballow\s*=\s*(["'])([^"']*)\1/gi, (whole, quote, list) =>
+        DOM_TOKENS.test(list.trim()) ? " " : whole,
+      );
+      assert.doesNotMatch(text, AVOIDED, `${file}: ${JSON.stringify(token.value)}`);
+    });
   }
   for (const rule of cssRules(css)) {
     for (const { property, value } of rule.declarations) {
@@ -553,7 +702,18 @@ function checkDocPaths(docs, exists, dirname) {
   }
 }
 
+// Claude Code reads CLAUDE.md, not AGENTS.md, so CLAUDE.md must exist and
+// import AGENTS.md on a line of its own, outside code. `text` is null when the
+// file is missing.
+function checkClaudeImport(text) {
+  assert.ok(typeof text === "string", "CLAUDE.md is missing");
+  const prose = text.replace(/^```[\s\S]*?^```/gm, "").replace(/`[^`\n]*`/g, "");
+  assert.match(prose, /^\s*@(?:\.\/)?AGENTS\.md\s*$/m, "CLAUDE.md doesn't import @AGENTS.md");
+}
+
 module.exports = {
+  branches,
+  checkClaudeImport,
   checkDarkTheme,
   checkDocPaths,
   checkFonts,
