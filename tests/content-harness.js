@@ -94,6 +94,9 @@ async function loadContent({ settings, sentence = 2, sentences = SENTENCES } = {
     select() {
       container.querySelector(".sentence-item").classList.add("is-selected");
     },
+    deselect() {
+      container.querySelector(".sentence-item").classList.remove("is-selected");
+    },
     clicked(number) {
       if (lingq.ignoring || number < 1 || number > sentences.length) return;
       lingq.wanted = number;

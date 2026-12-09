@@ -514,3 +514,230 @@ test("Space works again after a move on and then N that LingQ both ignored", asy
 
   assert.deepEqual(page.sent(), [["seek-play", 2]]);
 });
+
+// #63: after the pause at a Sentence Boundary, a video started from YouTube's
+// own player played on while the reader stayed on the old sentence.
+test("a video started from YouTube's player after a boundary pause takes the reader along", async () => {
+  const page = await loadContent();
+  await page.play();
+  await page.boundary();
+  await page.video(PAUSED, 4.02);
+  assert.deepEqual(page.sent().slice(-1), ["pause"]);
+
+  await page.video(PLAYING, 4.05);
+  await page.advance(100);
+  assert.deepEqual(page.lingq.moves, [3]);
+  assert.deepEqual(page.sent(), [["seek-play", 4]]);
+
+  // The bridge reports the play it resumed for the cue. The next Sentence
+  // Boundary then gets the Playback Mode's reaction again.
+  await page.video(PLAYING, 4.05);
+  await page.boundary(3);
+  assert.deepEqual(page.sent(), ["pause"]);
+  assert.deepEqual(page.lingq.moves, [3]);
+});
+
+test("a video started from YouTube's player ends a Vocabulary Hold and takes the reader along", async () => {
+  const page = await loadContent({ settings: { playbackMode: "repeat" } });
+  await page.play();
+  page.lingq.select();
+  await page.boundary();
+  await page.video(PAUSED, 4.02);
+  page.sent();
+
+  await page.video(PLAYING, 4.05);
+  await page.advance(100);
+
+  assert.deepEqual(page.lingq.moves, [3]);
+  assert.deepEqual(page.sent(), [["seek-play", 4]]);
+});
+
+test("a video started from YouTube's player ends a Boundary Delay and moves on once", async () => {
+  const page = await continueDelay();
+  await page.play();
+  await page.boundary();
+  await page.video(PAUSED, 4.02);
+  page.sent();
+
+  await page.video(PLAYING, 4.05);
+  await page.advance(100);
+  // The bridge reports the play it resumed for the cue.
+  await page.video(PLAYING, 4.05);
+  // The delay would have run out by now.
+  await page.advance(3500);
+  assert.deepEqual(page.lingq.moves, [3]);
+  assert.deepEqual(page.sent(), [["seek-play", 4]]);
+
+  // The next Sentence Boundary waits out its own delay, then moves on.
+  await page.boundary(3);
+  await page.video(PAUSED, 6.02);
+  await page.advance(3100);
+  assert.deepEqual(page.lingq.moves, [3, 4]);
+});
+
+test("a playing report still on its way when the boundary pause was sent moves nothing", async () => {
+  const page = await loadContent();
+  await page.play();
+  await page.boundary();
+  await page.video(PLAYING, 4.01);
+  await page.video(PAUSED, 4.02);
+  await page.advance(100);
+
+  assert.deepEqual(page.lingq.moves, []);
+  assert.deepEqual(page.sent().slice(-1), ["pause"]);
+});
+
+test("a video started from YouTube's player after the last sentence's boundary plays on", async () => {
+  const page = await loadContent({ sentence: 5 });
+  await page.play();
+  await page.boundary();
+  await page.video(PAUSED, 10.02);
+  page.sent();
+
+  await page.video(PLAYING, 10.05);
+  await page.advance(100);
+
+  assert.deepEqual(page.lingq.moves, []);
+  assert.deepEqual(page.sent(), []);
+  assert.deepEqual(page.warnings, []);
+});
+
+test("a video started from YouTube's player at an earlier sentence takes the reader back", async () => {
+  const page = await loadContent();
+  await page.play();
+  await page.boundary();
+  await page.video(PAUSED, 4.02);
+  page.sent();
+
+  // YouTube's bar is dragged back while paused, then the video is played.
+  await page.video(PAUSED, 0.5);
+  await page.video(PLAYING, 0.5);
+  await page.advance(100);
+
+  assert.deepEqual(page.lingq.moves, [1]);
+  assert.deepEqual(page.sent(), [["seek-play", 0]]);
+});
+
+test("a video started from YouTube's player inside the sentence replays it without moving", async () => {
+  const page = await loadContent();
+  await page.play();
+  await page.boundary();
+  await page.video(PAUSED, 4.02);
+  page.sent();
+
+  await page.video(PLAYING, 3);
+  await page.boundary();
+
+  assert.deepEqual(page.lingq.moves, []);
+  assert.deepEqual(page.sent(), ["pause"]);
+});
+
+test("a second playing report before LingQ shows the next sentence follows once", async () => {
+  const page = await loadContent();
+  page.lingq.lag = 200;
+  await page.play();
+  await page.boundary();
+  await page.video(PAUSED, 4.02);
+  page.sent();
+
+  await page.video(PLAYING, 4.05);
+  await page.video(PLAYING, 4.1);
+  await page.advance(300);
+
+  assert.deepEqual(page.lingq.moves, [3]);
+  assert.deepEqual(page.sent(), [["seek-play", 4]]);
+});
+
+test("a video started from YouTube's player after a Vocabulary Hold ended in a pause takes the reader along", async () => {
+  const page = await loadContent();
+  await page.play();
+  page.lingq.select();
+  await page.boundary();
+  await page.video(PAUSED, 4.02);
+  // The hold ends in Pause mode's pause, which the paused video never reports.
+  page.lingq.deselect();
+  await page.settle();
+  page.sent();
+
+  await page.video(PLAYING, 4.05);
+  await page.advance(100);
+
+  assert.deepEqual(page.lingq.moves, [3]);
+  assert.deepEqual(page.sent(), [["seek-play", 4]]);
+});
+
+test("a video started from YouTube's player in the Boundary Delay after a Vocabulary Hold takes the reader along", async () => {
+  const page = await loadContent({
+    settings: { playbackMode: "repeat", boundaryDelay: { kind: "seconds", seconds: 3 } },
+  });
+  await page.play();
+  page.lingq.select();
+  await page.boundary();
+  await page.video(PAUSED, 4.02);
+  page.lingq.deselect();
+  await page.settle();
+  page.sent();
+
+  await page.video(PLAYING, 4.05);
+  await page.advance(100);
+  await page.video(PLAYING, 4.05);
+  await page.advance(3500);
+
+  assert.deepEqual(page.lingq.moves, [3]);
+  assert.deepEqual(page.sent(), [["seek-play", 4]]);
+});
+
+test("Space after a reported boundary pause replays the sentence without moving", async () => {
+  const page = await loadContent();
+  await page.play();
+  await page.boundary();
+  await page.video(PAUSED, 4.02);
+  page.sent();
+
+  await space(page);
+  await page.video(PLAYING, 2);
+  await page.advance(100);
+
+  assert.deepEqual(page.lingq.moves, []);
+  assert.deepEqual(page.sent(), [["seek-play", 2]]);
+});
+
+test("a play elsewhere after a seek followed while paused takes the reader along", async () => {
+  const page = await loadContent();
+  await page.play();
+  await space(page);
+  await page.video(PAUSED, 3);
+  page.sent();
+
+  // YouTube's bar is dragged while paused, and the reader follows.
+  await page.video(PAUSED, 7);
+  await page.advance(100);
+  assert.deepEqual(page.lingq.moves, [4]);
+  assert.deepEqual(page.sent(), [["seek", 6]]);
+
+  // No report comes for the cue's seek to a paused video. The bar is
+  // dragged again, then the video is played.
+  await page.video(PAUSED, 1);
+  await page.video(PLAYING, 1);
+  await page.advance(100);
+  assert.deepEqual(page.lingq.moves, [4, 1]);
+  assert.deepEqual(page.sent(), [["seek-play", 0]]);
+});
+
+test("a video started from YouTube's player ends Listen First's pause and moves on once", async () => {
+  const page = await loadContent({
+    settings: { playbackMode: "continue", sentenceVisibility: "listen-first" },
+  });
+  await page.play();
+  await page.boundary();
+  await page.video(PAUSED, 4.02);
+  page.sent();
+
+  await page.video(PLAYING, 4.05);
+  await page.advance(100);
+  await page.video(PLAYING, 4.05);
+  await page.advance(100);
+
+  assert.deepEqual(page.lingq.moves, [3]);
+  assert.deepEqual(page.sent(), [["seek-play", 4]]);
+});

@@ -578,6 +578,29 @@
     return Object.hasOwn(COMPANION_STATUSES, value) ? COMPANION_STATUSES[value] : null;
   }
 
+  // What a command to the video is settling into (synchronizing) after a
+  // player report: false once nothing is, "play" or "pause" for a command on
+  // its way, and "paused" for a pause the video has reported. inSegment: the
+  // report is from inside the cued sentence's segment.
+  // - A play inside the segment is the cued sentence playing, however it was
+  //   started, so nothing is settling.
+  // - A play anywhere else after a reported pause is the reader's own, from
+  //   YouTube's player or LingQ's video button, as after the pause at a
+  //   Sentence Boundary. Nothing is settling then either, so the reader
+  //   follows the video (seekTarget). Before the pause is reported, such a
+  //   play was already on its way when the pause was sent and changes nothing.
+  // This rests on "pause" being set only with a pause sent to a playing
+  // video, which reports PAUSED: a Sentence Boundary is reached only while
+  // nothing is settling and the sentence plays. A pause the video never
+  // reports, as at the video's own end, stays "pause".
+  function synchronization(synchronizing, playerState, inSegment) {
+    if (playerState === PLAYER_STATES.PLAYING) {
+      return inSegment || synchronizing === "paused" ? false : synchronizing;
+    }
+    if (playerState === PLAYER_STATES.PAUSED && synchronizing === "pause") return "paused";
+    return synchronizing;
+  }
+
   // Only a play that settled paused asks the reader to press Play. The
   // companion's own Pause at a Sentence Boundary is expected.
   function playbackStatus(autoplayBlocked, synchronizing, playerState, ready) {
@@ -1041,6 +1064,7 @@
     showsNeighbors,
     storedSettings,
     storedTiming,
+    synchronization,
     timingOffset,
     timingText,
     toggleCommand,

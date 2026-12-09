@@ -85,7 +85,8 @@
     timingWrite: Promise.resolve(),
     statusControl: null,
     statusKind: null,
-    // false, or the state ("play" or "pause") a sent command is settling into.
+    // false, or what a sent command is settling into: "play", "pause", or
+    // "paused" once the video reported that pause (core.synchronization).
     synchronizing: false,
     timer: null,
     // null, or a wait at the Sentence Boundary of the lesson and sentence at:
@@ -1121,7 +1122,9 @@
 
     cancelWait();
     state.boundaryArmed = false;
-    state.synchronizing = play ? "play" : "pause";
+    // Without play, the reader follows a seek the video reported while
+    // paused, so no pause is on its way.
+    state.synchronizing = play ? "play" : "paused";
     state.navigation = {
       from: position(context),
       target: `s${sentenceNumber}`,
@@ -1721,7 +1724,9 @@
     if (action === "next") navigate("next", true);
     else if (action === "repeat") replayNow();
     else {
-      state.synchronizing = "pause";
+      // A wait that ends in a pause finds the video already paused. No second
+      // report would come for it, so a pause already reported stays reported.
+      if (state.synchronizing !== "paused") state.synchronizing = "pause";
       postBridgeCommand(core.bridgeCommand("pause", state.generation));
     }
   }
@@ -1918,24 +1923,23 @@
         }
         if (Date.now() > state.ignoreResetUntil) state.ignoreResetUntil = 0;
       }
-      if (
-        state.synchronizing &&
+      const inSegment = Boolean(
         state.segment &&
-        event.detail.state === core.PLAYER_STATES.PLAYING &&
-        event.detail.currentTime >= state.segment.start - 0.25 &&
-        event.detail.currentTime < state.segment.end
-      ) {
-        state.synchronizing = false;
-      }
+          event.detail.currentTime >= state.segment.start - 0.25 &&
+          event.detail.currentTime < state.segment.end,
+      );
+      state.synchronizing = core.synchronization(
+        state.synchronizing,
+        event.detail.state,
+        inSegment,
+      );
       if (state.synchronizing) state.boundaryArmed = false;
       const boundary = core.boundaryEvent(
         state.boundaryArmed,
         event.detail.state,
         !state.synchronizing &&
           event.detail.state === core.PLAYER_STATES.PLAYING &&
-          state.segment &&
-          event.detail.currentTime >= state.segment.start - 0.25 &&
-          event.detail.currentTime < state.segment.end,
+          inSegment,
       );
       state.boundaryArmed = boundary.armed;
       const context = readerContext();
