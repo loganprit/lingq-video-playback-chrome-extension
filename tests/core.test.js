@@ -397,7 +397,14 @@ test("Play releases a wait into its action, and a second press before PLAYING pa
 
 test("the playback queue gives up only a command the video will never answer", () => {
   const { UNSTARTED, PAUSED, CUED, BUFFERING } = core.PLAYER_STATES;
-  const waiting = { now: 5000, moveIgnored: false, deciding: false, synchronizing: "play", reported: null };
+  const waiting = {
+    now: 5000,
+    moveIgnored: false,
+    moveLanded: false,
+    deciding: false,
+    synchronizing: "play",
+    reported: null,
+  };
   const unanswered = (head, change) => core.playbackUnanswered(head, { ...waiting, ...change });
   const release = (command, sent) => ({ command, sent, released: true });
 
@@ -414,6 +421,18 @@ test("the playback queue gives up only a command the video will never answer", (
   // Continue's move on is given up once LingQ ignored it, and no other command is.
   assert.equal(unanswered(release("next", 4500), { moveIgnored: true }), "ignored");
   assert.equal(unanswered(release("load", 4500), { moveIgnored: true }), null);
+  // Continue's move on is given up once it landed with no play on its way,
+  // whether or not the video reports anything.
+  for (const synchronizing of ["pause", false]) {
+    assert.equal(unanswered(release("next", 4990), { moveLanded: true, synchronizing }), "unplayed");
+    assert.equal(unanswered(release("next", 4990), { synchronizing }), null);
+    assert.equal(unanswered(release("load", 4990), { moveLanded: true, synchronizing }), null);
+  }
+  assert.equal(unanswered(release("next", 0), { moveLanded: true }), null);
+  assert.equal(
+    unanswered(release("next", 0), { moveLanded: true, reported: { state: BUFFERING, at: 0 } }),
+    null,
+  );
   // A wait's release that settled paused is given up when Play or Pause is pressed.
   const paused = { state: PAUSED, at: 3999 };
   assert.equal(unanswered(release("load", 3000), { deciding: true, reported: paused }), "paused");

@@ -284,6 +284,12 @@
   //   and the queue moves on to the command behind it.
   // - "ignored" for Continue's move on once LingQ ignored the navigation
   //   (moveIgnored). The queue is given up.
+  // - "unplayed" for Continue's move on once it landed with no play to
+  //   follow: a sync has seen every navigation LingQ was asked for land, with
+  //   the player ready (moveLanded), and no play is on its way (synchronizing
+  //   isn't "play"). The reader moved again before the next sentence was
+  //   cued, and LingQ ended on the sentence the wait was at, which isn't cued
+  //   again. The queue is given up.
   // - "paused" for a wait's release that settled paused. The queue is given
   //   up and the press at hand plays, which is what it did before a release
   //   was queued. This is only decided when Play or Pause is pressed
@@ -292,12 +298,17 @@
   //   PAUSED, CUED or UNSTARTED and has stood. A report that only passes by,
   //   as one can before PLAYING, changes nothing.
   // Any other play waits as long as the video takes to start, so a second
-  // press during a slow start stays a pause.
-  function playbackUnanswered(head, { now, moveIgnored, deciding, synchronizing, reported }) {
+  // press during a slow start stays a pause. A paused cue ends that wait: the
+  // content script gives the queue up when it sends one (see cuePending).
+  function playbackUnanswered(
+    head,
+    { now, moveIgnored, moveLanded, deciding, synchronizing, reported },
+  ) {
     if (head.command === "pause") {
       return now - head.sent > PLAYBACK_SETTLE_MS ? "done" : null;
     }
     if (head.command === "next" && moveIgnored) return "ignored";
+    if (head.command === "next" && moveLanded && synchronizing !== "play") return "unplayed";
     const settledPaused =
       head.released &&
       deciding &&

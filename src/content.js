@@ -42,9 +42,9 @@
     neighbors: null,
     neighborKey: null,
     pendingCue: null,
-    // Play or Pause commands in turn: { command, expectedState, sent,
-    // navigation }. The head was sent, at the time sent, and waits for the
-    // video to report expectedState. navigation is the one a move on armed.
+    // Play or Pause commands in turn: { command, expectedState, released,
+    // sent }. The head was sent, at the time sent, and waits for the video to
+    // report expectedState. released marks a command that released a wait.
     playbackQueue: [],
     playerState: core.PLAYER_STATES.UNSTARTED,
     playerTime: 0,
@@ -55,7 +55,7 @@
     recoveryAttemptedLessonKey: null,
     // The video's last state report since a queued command was sent, and when
     // it came: { state, at }. A reset report that is ignored (see
-    // ignoreResetUntil) isn't kept.
+    // ignoreResetUntil) is kept too.
     reported: null,
     // The active sentence's reveal: { at, listened, requested }. listened: its
     // first play reached the Sentence Boundary. requested: the reader clicked its
@@ -975,6 +975,18 @@
     if (type === "seek-play") {
       state.synchronizing = "play";
       expectPlay();
+    } else if (
+      state.playbackQueue[0]?.expectedState === core.PLAYER_STATES.PLAYING &&
+      !state.navigation?.play
+    ) {
+      // A paused cue ends any play on its way, so the video never reports the
+      // PLAYING that the head of the playback queue waits for. The queue is
+      // given up, and with it the presses queued behind that play. Not while
+      // a move that plays its sentence is still to land: LingQ only passes
+      // through this sentence, and that play answers the head.
+      state.playbackQueue = [];
+      state.playerState = core.PLAYER_STATES.PAUSED;
+      renderPlayback();
     }
     postBridgeCommand(
       core.bridgeCommand(
@@ -1059,6 +1071,11 @@
     }
     state.pendingCue = { at, key, play, segment, continued };
     cuePending();
+    // A wait's move on waits in the playback queue for the play of the
+    // sentence it lands on. If LingQ came back to the sentence already cued,
+    // this sync cued nothing, the play never comes, and the queue gives the
+    // move on up. (A paused cue has given the queue up already.)
+    if (state.playbackQueue[0]?.command === "next") dropUnanswered(false);
     renderVisibility();
   }
 
@@ -1768,12 +1785,18 @@
       // reader pressed after it, the sentence never changed.
       moveIgnored:
         core.navigationStanding(state.navigation, position(readerContext()), now) === "ignored",
+      // A sync forgets a navigation once LingQ has left its sentence, and
+      // then cues the sentence LingQ shows, if the player is ready.
+      moveLanded: state.ready && !state.navigation,
       deciding,
       synchronizing: state.synchronizing,
       reported: state.reported,
     });
     if (!unanswered) return;
-    if (unanswered !== "ignored") state.playerState = core.PLAYER_STATES.PAUSED;
+    if (unanswered !== "ignored") {
+      state.playerState = core.PLAYER_STATES.PAUSED;
+      renderPlayback();
+    }
     if (unanswered === "done") {
       state.playbackQueue.shift();
       if (state.playbackQueue[0]) sendQueued();
