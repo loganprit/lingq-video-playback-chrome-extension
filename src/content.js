@@ -31,6 +31,11 @@
     ignoreResetUntil: 0,
     layout: null,
     lessonKey: null,
+    // null, or a move LingQ was asked for that no sync has seen land yet:
+    // { from, target, play, asked, resume }. from is the lesson and sentence
+    // it leaves, target the id of the sentence it goes to, and asked when it
+    // was asked for. resume is where Continue's own move plays on from (see
+    // navigate).
     navigation: null,
     modeControl: null,
     // The Neighbor Sentences list, and the lesson and sentence it shows.
@@ -1033,7 +1038,7 @@
     renderTiming();
     const segment = core.offsetSegment(bounds, offset, state.duration);
     state.segment = segment;
-    const at = `${context.lesson.key}:${bounds.sentenceNumber}`;
+    const at = position(context);
     const key = `${at}:${segment.start}:${segment.end}`;
     const play =
       state.navigation?.target === context.sentence.id && state.navigation.play;
@@ -1041,7 +1046,7 @@
     // back to the segment's start.
     const resume = play ? state.navigation.resume : null;
     const continued = resume ? core.continuedSegment(segment, resume.time, resume.after) : null;
-    if (state.navigation && context.sentence.id !== state.navigation.from) {
+    if (state.navigation && at !== state.navigation.from) {
       state.navigation = null;
     }
     state.pendingCue = { at, key, play, segment, continued };
@@ -1072,7 +1077,12 @@
     if (!state.layout || !target) return false;
 
     cancelWait();
-    state.navigation = { from: context.sentence.id, target: `s${target}`, play: true };
+    state.navigation = {
+      from: position(context),
+      target: `s${target}`,
+      play: true,
+      asked: Date.now(),
+    };
     expectPlay();
     return true;
   }
@@ -1105,9 +1115,10 @@
     state.boundaryArmed = false;
     state.synchronizing = play ? "play" : "pause";
     state.navigation = {
-      from: context.sentence.id,
+      from: position(context),
       target: `s${sentenceNumber}`,
       play,
+      asked: Date.now(),
     };
     if (play) expectPlay();
     // A mouse event's clientX is a whole pixel, so the nearest one is used.
@@ -1707,11 +1718,15 @@
     }
   }
 
-  function handleSentenceBoundary() {
+  // staying: a navigation away from the sentence is on its way, so the video
+  // only pauses until LingQ shows the sentence it asked for.
+  function handleSentenceBoundary(staying = false) {
     state.boundaryArmed = false;
     state.ignoreResetUntil = Date.now() + 1000;
     const context = readerContext();
-    const reaction = reactionAt(context, selectionOpen(context));
+    const reaction = staying
+      ? { action: "stay", wait: 0 }
+      : reactionAt(context, selectionOpen(context));
     if (context) revealOf(context).listened = true;
     renderVisibility();
     react(context, reaction);
@@ -1877,22 +1892,40 @@
           event.detail.currentTime < state.segment.end,
       );
       state.boundaryArmed = boundary.armed;
+      const context = readerContext();
       if (boundary.reached) {
-        handleSentenceBoundary();
+        const outcome = core.boundaryOutcome(
+          state.cueAt,
+          position(context),
+          state.navigation,
+          Date.now(),
+        );
+        if (outcome === "drop") {
+          // The play of the sentence last cued is over. Forgetting the cue
+          // lets a sync cue that sentence again if the reader comes back to it.
+          state.cueAt = null;
+          state.cueKey = null;
+        } else {
+          handleSentenceBoundary(outcome === "stay");
+        }
         return;
       }
 
-      const context = readerContext();
-      const target = core.seekTarget(
-        state.sentences,
-        Number(context?.sentence.id.slice(1)),
-        event.detail.currentTime,
-        [core.PLAYER_STATES.PLAYING, core.PLAYER_STATES.PAUSED].includes(
-          event.detail.state,
-        ),
-        state.synchronizing,
-        { shift: state.timing?.offset?.shift ?? 0, segment: state.segment },
-      );
+      // A report about a sentence the reader has left is no seek to follow:
+      // after a dropped boundary the video plays on past it until the next
+      // sync cues the sentence LingQ shows.
+      const target =
+        position(context) === state.cueAt &&
+        core.seekTarget(
+          state.sentences,
+          Number(context?.sentence.id.slice(1)),
+          event.detail.currentTime,
+          [core.PLAYER_STATES.PLAYING, core.PLAYER_STATES.PAUSED].includes(
+            event.detail.state,
+          ),
+          state.synchronizing,
+          { shift: state.timing?.offset?.shift ?? 0, segment: state.segment },
+        );
       if (target) {
         navigateToSentence(target, event.detail.state === core.PLAYER_STATES.PLAYING);
       }
