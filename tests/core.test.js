@@ -708,6 +708,26 @@ test("reacts once only after expected bounded playback", () => {
   });
 });
 
+test("a Sentence Boundary reacts only while the reader stays on the sentence that played", () => {
+  const leaving = { from: "es:1:s2", asked: 4000 };
+
+  assert.equal(core.boundaryOutcome("es:1:s2", "es:1:s2", null, 5000), "react");
+  // LingQ already shows another sentence or lesson, or left Sentence View.
+  assert.equal(core.boundaryOutcome("es:1:s2", "es:1:s3", null, 5000), "drop");
+  assert.equal(core.boundaryOutcome("es:1:s2", "es:2:s2", null, 5000), "drop");
+  assert.equal(core.boundaryOutcome("es:1:s2", null, null, 5000), "drop");
+  assert.equal(core.boundaryOutcome("es:1:s2", "es:1:s3", leaving, 4000), "drop");
+  // A navigation away is on its way until LingQ has had a second to show it.
+  assert.equal(core.boundaryOutcome("es:1:s2", "es:1:s2", leaving, 4000), "stay");
+  assert.equal(core.boundaryOutcome("es:1:s2", "es:1:s2", leaving, 5000), "stay");
+  assert.equal(core.boundaryOutcome("es:1:s2", "es:1:s2", leaving, 5001), "react");
+  // A navigation that left another sentence isn't this one's.
+  assert.equal(
+    core.boundaryOutcome("es:1:s2", "es:1:s2", { from: "es:1:s1", asked: 5000 }, 5000),
+    "react",
+  );
+});
+
 test("resolves shortcuts only for an unmodified page-owned key press", () => {
   assert.equal(core.shortcutAction({ key: "Space" }), "toggle");
   assert.equal(core.shortcutAction({ key: "N" }), "next");

@@ -568,6 +568,31 @@
     return { armed, reached: false };
   }
 
+  // LingQ shows the sentence a navigation asked for at once or soon after. One
+  // asked for longer ago than this was ignored, and no longer counts as on its
+  // way.
+  const NAVIGATION_MS = 1000;
+
+  // What a Sentence Boundary does once the play of the sentence last cued
+  // (cued, a lesson and sentence) reaches it. at is the sentence LingQ shows.
+  // navigation is null or a move LingQ was asked for: { from, asked }, the
+  // sentence it leaves and when.
+  // - "react": the reader is still on that sentence, so the Playback Mode
+  //   reacts.
+  // - "drop": LingQ already shows another sentence, or none. The reaction
+  //   would run against the sentence the reader moved to, and Continue would
+  //   move on a second time, so nothing happens and the next sync cues what
+  //   LingQ shows.
+  // - "stay": LingQ still shows that sentence, but a navigation away from it
+  //   is on its way. The navigation wins: the video only pauses until LingQ
+  //   shows its sentence.
+  function boundaryOutcome(cued, at, navigation, now) {
+    if (at !== cued) return "drop";
+    const leaving =
+      Boolean(navigation) && navigation.from === at && now - navigation.asked <= NAVIGATION_MS;
+    return leaving ? "stay" : "react";
+  }
+
   function shortcutAction(value) {
     // LingQ answers Space on a focused button or link by playing its lesson audio,
     // so only the letter keys yield to a focused control. The companion's own
@@ -906,6 +931,7 @@
     boundaryDelay,
     boundaryDelayWait,
     boundaryEvent,
+    boundaryOutcome,
     boundaryReaction,
     changedDelay,
     claimShortcut,
