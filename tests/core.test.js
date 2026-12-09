@@ -365,6 +365,100 @@ test("chooses explicit bounded playback commands", () => {
   assert.equal(core.explicitPlayback(core.PLAYER_STATES.PAUSED, 0, segment), "load");
 });
 
+test("Play releases a wait into its action, and a second press before PLAYING pauses", () => {
+  const segment = { start: 4.08, end: 7.13 };
+  const { PAUSED, PLAYING } = core.PLAYER_STATES;
+  const command = (...args) => core.toggleCommand(...args).command;
+
+  // A wait at the Sentence Boundary: the video is paused at the segment's end.
+  assert.deepEqual(core.toggleCommand("next", true, PAUSED, 7.13, segment), {
+    command: "next",
+    expectedState: PLAYING,
+    released: true,
+  });
+  assert.deepEqual(core.toggleCommand("repeat", true, PAUSED, 7.13, segment), {
+    command: "load",
+    expectedState: PLAYING,
+    released: true,
+  });
+  // Without LingQ's next arrow, Continue's release replays the sentence.
+  assert.equal(command("next", false, PAUSED, 7.13, segment), "load");
+  // A "stay" release, or no wait at all, leaves the decision to the player's state.
+  assert.equal(command("stay", true, PAUSED, 7.13, segment), "load");
+  assert.equal(command(null, true, PAUSED, 5, segment), "play");
+  assert.equal(core.toggleCommand(null, true, PAUSED, 5, segment).released, false);
+  // The second press is decided from the PLAYING the first leads to.
+  assert.deepEqual(core.toggleCommand(null, true, PLAYING, 7.13, segment), {
+    command: "pause",
+    expectedState: PAUSED,
+    released: false,
+  });
+});
+
+test("the playback queue gives up only a command the video will never answer", () => {
+  const { UNSTARTED, PAUSED, CUED, BUFFERING } = core.PLAYER_STATES;
+  const waiting = {
+    now: 5000,
+    moveIgnored: false,
+    moveLanded: false,
+    deciding: false,
+    synchronizing: "play",
+    reported: null,
+  };
+  const unanswered = (head, change) => core.playbackUnanswered(head, { ...waiting, ...change });
+  const release = (command, sent) => ({ command, sent, released: true });
+
+  // A pause whose report never came is taken as done after a second.
+  assert.equal(unanswered({ command: "pause", sent: 4000 }), null);
+  assert.equal(unanswered({ command: "pause", sent: 3999 }), "done");
+  // A play waits as long as the video takes to start.
+  assert.equal(unanswered(release("load", 0)), null);
+  assert.equal(unanswered(release("load", 0), { deciding: true }), null);
+  assert.equal(
+    unanswered(release("load", 0), { deciding: true, reported: { state: BUFFERING, at: 0 } }),
+    null,
+  );
+  // Continue's move on is given up once LingQ ignored it, and no other command is.
+  assert.equal(unanswered(release("next", 4500), { moveIgnored: true }), "ignored");
+  assert.equal(unanswered(release("load", 4500), { moveIgnored: true }), null);
+  // Continue's move on is given up once it landed with no play on its way,
+  // whether or not the video reports anything.
+  for (const synchronizing of ["pause", false]) {
+    assert.equal(unanswered(release("next", 4990), { moveLanded: true, synchronizing }), "unplayed");
+    assert.equal(unanswered(release("next", 4990), { synchronizing }), null);
+    assert.equal(unanswered(release("load", 4990), { moveLanded: true, synchronizing }), null);
+  }
+  assert.equal(unanswered(release("next", 0), { moveLanded: true }), null);
+  assert.equal(
+    unanswered(release("next", 0), { moveLanded: true, reported: { state: BUFFERING, at: 0 } }),
+    null,
+  );
+  // A wait's release that settled paused is given up when Play or Pause is pressed.
+  const paused = { state: PAUSED, at: 3999 };
+  assert.equal(unanswered(release("load", 3000), { deciding: true, reported: paused }), "paused");
+  for (const state of [CUED, UNSTARTED]) {
+    assert.equal(
+      unanswered(release("next", 3000), { deciding: true, reported: { state, at: 3999 } }),
+      "paused",
+    );
+  }
+  // Not on a report that only passes by, between presses, or once the play settled.
+  assert.equal(
+    unanswered(release("load", 3000), { deciding: true, reported: { state: PAUSED, at: 4000 } }),
+    null,
+  );
+  assert.equal(unanswered(release("load", 3000), { reported: paused }), null);
+  assert.equal(
+    unanswered(release("load", 3000), { deciding: true, synchronizing: false, reported: paused }),
+    null,
+  );
+  // Outside a wait a play waits for the video, however long its last report has stood.
+  assert.equal(
+    unanswered({ command: "load", sent: 3000, released: false }, { deciding: true, reported: paused }),
+    null,
+  );
+});
+
 test("resumes a near-adjacent Sentence without seeking", () => {
   const segment = { start: 248.91, end: 253.12 };
 
@@ -726,6 +820,15 @@ test("a Sentence Boundary reacts only while the reader stays on the sentence tha
     core.boundaryOutcome("es:1:s2", "es:1:s2", { from: "es:1:s1", asked: 5000 }, 5000),
     "react",
   );
+});
+
+test("a navigation is pending for a second while LingQ still shows its sentence, then ignored", () => {
+  const navigation = { from: "es:1:s2", asked: 4000 };
+
+  assert.equal(core.navigationStanding(navigation, "es:1:s2", 5000), "pending");
+  assert.equal(core.navigationStanding(navigation, "es:1:s2", 5001), "ignored");
+  assert.equal(core.navigationStanding(navigation, "es:1:s3", 5001), null);
+  assert.equal(core.navigationStanding(null, "es:1:s2", 5000), null);
 });
 
 test("resolves shortcuts only for an unmodified page-owned key press", () => {

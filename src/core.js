@@ -250,6 +250,75 @@
     return "play";
   }
 
+  // What Play or Pause does, and the player state it leads to. A wait at the
+  // Sentence Boundary releases into its action (release, from waitRelease):
+  // Continue moves on ("next") when LingQ's next arrow is there to press
+  // (canMoveOn), and Repeat replays the sentence ("load"). With no such
+  // release, the player's state decides. The command is queued with the state
+  // it leads to, and a second press before the video reports that state is
+  // decided from it. So after a release that press pauses, and never acts a
+  // second time. released marks a command that released a wait.
+  function toggleCommand(release, canMoveOn, playerState, currentTime, segment) {
+    const command =
+      release === "next" && canMoveOn
+        ? "next"
+        : release === "repeat"
+          ? "load"
+          : explicitPlayback(playerState, currentTime, segment);
+    return {
+      command,
+      expectedState: command === "pause" ? PLAYER_STATES.PAUSED : PLAYER_STATES.PLAYING,
+      released: Boolean(release),
+    };
+  }
+
+  // A pause is reported within moments, and a paused report that has stood
+  // this long is where the video settled.
+  const PLAYBACK_SETTLE_MS = 1000;
+
+  // Whether the command at the head of the playback queue (head: { command,
+  // sent, released }, sent being when) will never get the report it waits
+  // for, so that nothing holds up Play or Pause or acts late. The answer is
+  // null, or:
+  // - "done" for a pause whose report never came. The pause is taken as done
+  //   and the queue moves on to the command behind it.
+  // - "ignored" for Continue's move on once LingQ ignored the navigation
+  //   (moveIgnored). The queue is given up.
+  // - "unplayed" for Continue's move on once it landed with no play to
+  //   follow: a sync has seen every navigation LingQ was asked for land, with
+  //   the player ready (moveLanded), and no play is on its way (synchronizing
+  //   isn't "play"). The reader moved again before the next sentence was
+  //   cued, and LingQ ended on the sentence the wait was at, which isn't cued
+  //   again. The queue is given up.
+  // - "paused" for a wait's release that settled paused. The queue is given
+  //   up and the press at hand plays, which is what it did before a release
+  //   was queued. This is only decided when Play or Pause is pressed
+  //   (deciding), while synchronizing is still "play" and the video's last
+  //   report since the head was sent (reported: { state, at }, or null) is
+  //   PAUSED, CUED or UNSTARTED and has stood. A report that only passes by,
+  //   as one can before PLAYING, changes nothing.
+  // Any other play waits as long as the video takes to start, so a second
+  // press during a slow start stays a pause. A paused cue ends that wait: the
+  // content script gives the queue up when it sends one (see cuePending).
+  function playbackUnanswered(
+    head,
+    { now, moveIgnored, moveLanded, deciding, synchronizing, reported },
+  ) {
+    if (head.command === "pause") {
+      return now - head.sent > PLAYBACK_SETTLE_MS ? "done" : null;
+    }
+    if (head.command === "next" && moveIgnored) return "ignored";
+    if (head.command === "next" && moveLanded && synchronizing !== "play") return "unplayed";
+    const settledPaused =
+      head.released &&
+      deciding &&
+      synchronizing === "play" &&
+      Boolean(reported) &&
+      [PLAYER_STATES.PAUSED, PLAYER_STATES.CUED, PLAYER_STATES.UNSTARTED].includes(reported.state) &&
+      now - reported.at > PLAYBACK_SETTLE_MS;
+    return settledPaused ? "paused" : null;
+  }
+
   // A play cued within this many seconds of where the video stands resumes
   // there rather than seek.
   const RESUME_WINDOW = 0.25;
@@ -573,10 +642,18 @@
   // way.
   const NAVIGATION_MS = 1000;
 
+  // Where a navigation LingQ was asked for stands while LingQ still shows the
+  // sentence it leaves (at): "pending" for NAVIGATION_MS, then "ignored".
+  // null with no navigation, or once LingQ shows another sentence.
+  // navigation: { from, asked }, the sentence it leaves and when.
+  function navigationStanding(navigation, at, now) {
+    if (!navigation || navigation.from !== at) return null;
+    return now - navigation.asked <= NAVIGATION_MS ? "pending" : "ignored";
+  }
+
   // What a Sentence Boundary does once the play of the sentence last cued
-  // (cued, a lesson and sentence) reaches it. at is the sentence LingQ shows.
-  // navigation is null or a move LingQ was asked for: { from, asked }, the
-  // sentence it leaves and when.
+  // (cued, a lesson and sentence) reaches it. at is the sentence LingQ shows,
+  // and navigation is null or a move LingQ was asked for.
   // - "react": the reader is still on that sentence, so the Playback Mode
   //   reacts.
   // - "drop": LingQ already shows another sentence, or none. The reaction
@@ -588,9 +665,7 @@
   //   shows its sentence.
   function boundaryOutcome(cued, at, navigation, now) {
     if (at !== cued) return "drop";
-    const leaving =
-      Boolean(navigation) && navigation.from === at && now - navigation.asked <= NAVIGATION_MS;
-    return leaving ? "stay" : "react";
+    return navigationStanding(navigation, at, now) === "pending" ? "stay" : "react";
   }
 
   function shortcutAction(value) {
@@ -955,12 +1030,14 @@
     neighborCount,
     neighborSentences,
     neighborVideoHeight,
+    navigationStanding,
     nextPlaybackRate,
     offsetSegment,
     parseBridgeCommand,
     parseBridgeEvent,
     playbackMode,
     playbackStatus,
+    playbackUnanswered,
     pressKept,
     readerLesson,
     readingSeconds,
@@ -977,6 +1054,7 @@
     storedTiming,
     timingOffset,
     timingText,
+    toggleCommand,
     videoPaused,
     waitRelease,
     wordAudio,
