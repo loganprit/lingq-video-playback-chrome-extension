@@ -741,3 +741,251 @@ test("a video started from YouTube's player ends Listen First's pause and moves 
   assert.deepEqual(page.lingq.moves, [3]);
   assert.deepEqual(page.sent(), [["seek-play", 4]]);
 });
+
+// A wait's move on is answered by the play of the sentence it lands on. When
+// the reader moves again before that play starts, LingQ ends on a sentence the
+// companion only cues paused, or on the one the wait was at, which it doesn't
+// cue at all. The queue used to wait for a play that never came.
+const progressBar = (page) => page.reader.querySelector(".rc-slider-with-marks");
+// gap: the ms between Space and the reader's move. Within 40 ms the next
+// sentence isn't cued yet, and after it the sentence is cued to play.
+const unplayedMoves = [
+  {
+    name: "P took back",
+    act: (page) => page.key("p"),
+    moves: [3, 2],
+    cued: [],
+    sentence: 2,
+  },
+  {
+    name: "N passed while LingQ lagged",
+    lag: 60,
+    act: (page) => page.key("n"),
+    moves: [3, 4],
+    cued: [["seek", 6]],
+    sentence: 4,
+  },
+  {
+    name: "N passed 45 ms later while LingQ lagged",
+    lag: 60,
+    gap: 45,
+    act: (page) => page.key("n"),
+    moves: [3, 4],
+    cued: [["seek-play", 4], ["seek", 6]],
+    sentence: 4,
+  },
+  {
+    name: "a progress bar click passed",
+    act: (page) => page.click(progressBar(page), 750),
+    moves: [3, 4],
+    cued: [["seek", 6]],
+    sentence: 4,
+  },
+  {
+    name: "a progress bar click passed 100 ms later",
+    gap: 100,
+    act: (page) => page.click(progressBar(page), 750),
+    moves: [3, 4],
+    cued: [["seek-play", 4], ["seek", 6]],
+    sentence: 4,
+  },
+];
+
+// The reader's presses up to the sentence the move on left unplayed.
+async function unplayedMove({ lag = 0, gap = 0, act, moves, cued }, presses = 1) {
+  const page = await continueDelay();
+  page.lingq.lag = lag;
+  await page.play();
+  await page.boundary();
+  await page.video(PAUSED, 4);
+  page.sent();
+
+  for (let press = 0; press < presses; press += 1) await space(page);
+  await page.advance(gap);
+  await act(page);
+  await page.advance(400);
+  assert.deepEqual(page.lingq.moves, moves);
+  assert.deepEqual(page.sent(), cued);
+  return page;
+}
+
+for (const move of unplayedMoves) {
+  const start = (move.sentence - 1) * 2;
+  // The video reports a paused cue, or nothing at all.
+  const reporting = move.cued.length ? [true, false] : [false];
+
+  test(`Space plays after a wait's move on that ${move.name}`, async () => {
+    for (const reports of reporting) {
+      const page = await unplayedMove(move);
+      if (reports) await page.video(PAUSED, start);
+
+      await space(page);
+      assert.deepEqual(page.sent(), [reports ? "play" : ["seek-play", start]]);
+
+      // The press was a play of its own, so the next one pauses.
+      await page.video(PLAYING, start);
+      await space(page);
+      assert.deepEqual(page.sent(), ["pause"]);
+    }
+  });
+
+  test(`Space still plays seconds after a wait's move on that ${move.name}`, async () => {
+    for (const reports of reporting) {
+      const page = await unplayedMove(move);
+      if (reports) await page.video(PAUSED, start);
+
+      await page.advance(1800);
+      await space(page);
+      assert.deepEqual(page.sent(), [reports ? "play" : ["seek-play", start]]);
+    }
+  });
+
+  test(`a pause queued behind a wait's move on that ${move.name} never fires late`, async () => {
+    for (const reports of reporting) {
+      const page = await unplayedMove(move, 2);
+      if (reports) await page.video(PAUSED, start);
+      await page.advance(1800);
+
+      // Replay Now plays the sentence, and no press from before follows it.
+      await page.key("r");
+      await page.video(PLAYING, start);
+      await page.video(PAUSED, start + 0.5);
+
+      assert.deepEqual(page.sent(), [["seek-play", start]]);
+    }
+  });
+}
+
+test("a double Space while LingQ lags still moves on once, then pauses", async () => {
+  const page = await continueDelay();
+  page.lingq.lag = 60;
+  await page.play();
+  await page.boundary();
+  await page.video(PAUSED, 4);
+  page.sent();
+
+  await space(page);
+  await space(page);
+  await page.advance(200);
+  assert.deepEqual(page.lingq.moves, [3]);
+  assert.deepEqual(page.sent(), [["seek-play", 4]]);
+
+  await page.video(PLAYING, 4);
+  assert.deepEqual(page.sent(), ["pause"]);
+});
+
+// A move that is armed plays its sentence, so the queued pause follows it.
+// In the last row LingQ shows the move on's sentence when N is pressed and
+// N's own only later, so the sentence between is cued paused on the way.
+for (const [name, key, gap, moves, cued, lag = 0] of [
+  ["N before a wait's move on is cued", "n", 0, [3, 4], [["seek-play", 6]]],
+  ["N after a wait's move on is cued", "n", 100, [3, 4], [["seek-play", 4], ["seek-play", 6]]],
+  ["P after a wait's move on is cued", "p", 100, [3, 2], [["seek-play", 4], ["seek-play", 2]]],
+  ["N that LingQ shows late", "n", 70, [3, 4], [["seek", 4], ["seek-play", 6]], 60],
+]) {
+  test(`${name} plays the sentence it goes to, and a queued pause follows`, async () => {
+    const page = await continueDelay();
+    page.lingq.lag = lag;
+    await page.play();
+    await page.boundary();
+    await page.video(PAUSED, 4);
+    page.sent();
+
+    await space(page);
+    await space(page);
+    await page.advance(gap);
+    await page.key(key);
+    await page.advance(300);
+    assert.deepEqual(page.lingq.moves, moves);
+    assert.deepEqual(page.sent(), cued);
+
+    await page.video(PLAYING, cued.at(-1)[1]);
+    assert.deepEqual(page.sent(), ["pause"]);
+  });
+}
+
+test("Space before the play of an N that LingQ shows late queues its pause", async () => {
+  const page = await continueDelay();
+  page.lingq.lag = 60;
+  await page.play();
+  await page.boundary();
+  await page.video(PAUSED, 4);
+  page.sent();
+
+  await space(page);
+  await page.advance(70);
+  await page.key("n");
+  await page.advance(300);
+  assert.deepEqual(page.sent(), [["seek", 4], ["seek-play", 6]]);
+
+  await space(page);
+  assert.deepEqual(page.sent(), []);
+  await page.video(PLAYING, 6);
+  assert.deepEqual(page.sent(), ["pause"]);
+});
+
+test("outside a wait, a pause queued before two late moves still follows their play", async () => {
+  const page = await loadContent();
+  page.lingq.lag = 60;
+  await page.play();
+  await space(page);
+  await page.video(PAUSED, 3);
+  page.sent();
+
+  await space(page);
+  await space(page);
+  await page.key("n");
+  await page.advance(70);
+  await page.key("n");
+  await page.advance(300);
+  assert.deepEqual(page.lingq.moves, [3, 4]);
+  assert.deepEqual(page.sent().at(-1), ["seek-play", 6]);
+
+  await page.video(PLAYING, 6);
+  assert.deepEqual(page.sent(), ["pause"]);
+});
+
+// A paused cue ends any play on its way, whichever press started it.
+for (const [name, settings] of [
+  ["a Repeat wait's replay", { playbackMode: "repeat", boundaryDelay: { kind: "seconds", seconds: 3 } }],
+  ["a play outside a wait", {}],
+]) {
+  test(`Space plays after a progress bar click cut ${name} short`, async () => {
+    for (const reports of [true, false]) {
+      const page = await loadContent({ settings });
+      await page.play();
+      await page.boundary();
+      await page.video(PAUSED, 4);
+      page.sent();
+
+      // The second press queues a pause behind the play.
+      await space(page);
+      await space(page);
+      await page.click(progressBar(page), 750);
+      await page.advance(100);
+      assert.deepEqual(page.sent(), [["seek-play", 2], ["seek", 6]]);
+      if (reports) await page.video(PAUSED, 6);
+
+      await space(page);
+      assert.deepEqual(page.sent(), [reports ? "play" : ["seek-play", 6]]);
+      await page.video(PLAYING, 6);
+      await page.advance(100);
+      assert.deepEqual(page.sent(), []);
+    }
+  });
+}
+
+test("a paused cue leaves a queued pause and the play behind it their turn", async () => {
+  const page = await loadContent();
+  await page.play();
+  page.sent();
+
+  await space(page);
+  await space(page);
+  await page.click(progressBar(page), 750);
+  await page.advance(100);
+  assert.deepEqual(page.sent(), ["pause", ["seek", 6]]);
+
+  await page.video(PAUSED, 6);
+  assert.deepEqual(page.sent(), ["play"]);
+});
