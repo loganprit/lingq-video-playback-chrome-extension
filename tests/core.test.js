@@ -1780,3 +1780,32 @@ test("puts away a floating card Escape couldn't close, until the selection chang
   assert.equal(card("w119", "w127"), true);
   assert.equal(card("", null), true);
 });
+
+test("a play the reader starts after a reported pause leaves nothing settling", () => {
+  const { PLAYING, PAUSED, BUFFERING, ENDED } = core.PLAYER_STATES;
+
+  // A play inside the cued sentence's segment settles any command.
+  for (const settling of [false, "play", "pause", "paused"]) {
+    assert.equal(core.synchronization(settling, PLAYING, true), false);
+  }
+  // The video reports the companion's pause.
+  assert.equal(core.synchronization("pause", PAUSED, false), "paused");
+  assert.equal(core.synchronization("pause", PAUSED, true), "paused");
+  // A play elsewhere after that pause is the reader's own.
+  assert.equal(core.synchronization("paused", PLAYING, false), false);
+  // One already on its way when the pause was sent changes nothing, and
+  // only a paused report says the pause landed.
+  assert.equal(core.synchronization("pause", PLAYING, false), "pause");
+  assert.equal(core.synchronization("pause", BUFFERING, false), "pause");
+  assert.equal(core.synchronization("pause", ENDED, false), "pause");
+  // With nothing settling, a play elsewhere changes nothing here.
+  assert.equal(core.synchronization(false, PLAYING, false), false);
+  // A play being cued passes other times, and a pause, on its way.
+  assert.equal(core.synchronization("play", PLAYING, false), "play");
+  assert.equal(core.synchronization("play", PAUSED, false), "play");
+  // No other report changes what is settling.
+  for (const report of [BUFFERING, ENDED, PAUSED]) {
+    assert.equal(core.synchronization("paused", report, false), "paused");
+    assert.equal(core.synchronization(false, report, true), false);
+  }
+});
