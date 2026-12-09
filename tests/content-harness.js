@@ -90,6 +90,10 @@ async function loadContent({ settings, sentence = 2, sentences = SENTENCES } = {
       if (lingq.sentence) lingq.moves.push(number);
       lingq.sentence = lingq.wanted = number;
     },
+    // Selects the sentence's word.
+    select() {
+      container.querySelector(".sentence-item").classList.add("is-selected");
+    },
     clicked(number) {
       if (lingq.ignoring || number < 1 || number > sentences.length) return;
       lingq.wanted = number;
@@ -225,4 +229,4 @@ async function loadContent({ settings, sentence = 2, sentences = SENTENCES } = {
   return page;
 }
 
-module.exports = { loadContent, PLAYING, PAUSED, ENDED };
+module.exports = { loadContent, ...core.PLAYER_STATES };
