@@ -19,7 +19,3 @@ The extension improves LingQ's own Sentence View on YouTube lessons and stays vi
 - For GitHub issue work, read `docs/agents/issue-tracker.md`.
 - When triaging issues, use the label mapping in `docs/agents/triage-labels.md`.
 - When domain terminology matters, read `CONTEXT.md`, the glossary (`docs/agents/domain.md` says how to use it).
-
-## Keep going
-
-Before you stop, ask yourself: "Is there a next step the user would want me to take?" If so, keep going until the requested work is complete. Stay within the user's authorized scope and pause when required approval or missing information blocks the next step.
