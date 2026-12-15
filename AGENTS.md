@@ -19,3 +19,9 @@ The extension improves LingQ's own Sentence View on YouTube lessons and stays vi
 - For GitHub issue work, read `docs/agents/issue-tracker.md`.
 - When triaging issues, use the label mapping in `docs/agents/triage-labels.md`.
 - When domain terminology matters, read `CONTEXT.md`, the glossary (`docs/agents/domain.md` says how to use it).
+
+## Code Review Rules
+
+- Async results (play promises, player state changes, timers) must check they still belong to the current word, cue or key before they change shared state. A late result for an older request leaves the newer state alone.
+- Keyboard paths must match the pointer paths. Leaving Focus Mode or another overlay by keyboard returns focus to a sensible control, and each held key is tracked until its own release.
+- Write to the page only when a displayed value actually changes. Rewriting unchanged nodes wakes the extension's own mutation observers and LingQ's.
