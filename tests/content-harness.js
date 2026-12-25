@@ -61,9 +61,13 @@ async function loadContent({ settings, sentence = 2, sentences = SENTENCES } = {
     node("span", "rc-slider-dot", progress).style.left = `${(index / (sentences.length - 1)) * 100}%`;
   });
   node("div", "lesson-bottom", node("div", "main-footer", reader));
-  const modal = node("div", "video-player is-active", node("div", "modal-container", document.body));
-  node("iframe", "", modal).src =
-    `https://www.youtube.com/embed/VQMZfw9CYaM?enablejsapi=1&origin=${encodeURIComponent(ORIGIN)}`;
+  // LingQ's video modal, in the container its React portal renders into.
+  const openVideo = () => {
+    const modal = node("div", "video-player is-active", node("div", "modal-container", document.body));
+    node("iframe", "", modal).src =
+      `https://www.youtube.com/embed/VQMZfw9CYaM?enablejsapi=1&origin=${encodeURIComponent(ORIGIN)}`;
+  };
+  openVideo();
 
   // LingQ as the companion sees it: one sentence showing, replaced on each
   // move. How real LingQ times a move is unknown here, so a test chooses: by
@@ -96,6 +100,12 @@ async function loadContent({ settings, sentence = 2, sentences = SENTENCES } = {
     },
     deselect() {
       container.querySelector(".sentence-item").classList.remove("is-selected");
+    },
+    openVideo,
+    // LingQ closes its video: it removes the modal's container from wherever
+    // the container is.
+    closeVideo() {
+      document.querySelector(".modal-container").remove();
     },
     clicked(number) {
       if (lingq.ignoring || number < 1 || number > sentences.length) return;
@@ -165,6 +175,9 @@ async function loadContent({ settings, sentence = 2, sentences = SENTENCES } = {
   const page = {
     lingq,
     reader,
+    document,
+    Event,
+    MouseEvent,
     warnings,
     // Moves the clock on, running each timer that comes due in order.
     async advance(ms) {
